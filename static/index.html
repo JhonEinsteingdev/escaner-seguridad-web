@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="night">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Security Scanner</title>
+<link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  /* Terminal */
+  #output { background: #010d1a; }
+  .t-ts     { color: #1e3a52; }
+  .t-pass   { color: #4ade80; }
+  .t-fail   { color: #f87171; }
+  .t-warn   { color: #fb923c; }
+  .t-info   { color: #38bdf8; }
+  .t-error  { color: #fca5a5; }
+  .t-header { color: #a78bfa; font-weight: 700; }
+
+  /* Params panel */
+  .params-panel {
+    max-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    transition: max-height 0.22s ease-out, opacity 0.18s ease-out;
+  }
+  .params-panel.open { max-height: 600px; opacity: 1; }
+
+  /* Status dot */
+  .sdot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; transition: background 0.3s; }
+  .sdot-idle    { background: #1e3a52; }
+  .sdot-running { background: #38bdf8; animation: blink 1s ease-in-out infinite; }
+  .sdot-pass    { background: #4ade80; }
+  .sdot-fail    { background: #f87171; }
+  .sdot-warn    { background: #fb923c; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.25} }
+</style>
+</head>
+<body class="min-h-screen bg-base-100">
+
+<!-- Info Modal -->
+<dialog id="info-modal" class="modal">
+  <div class="modal-box max-w-lg">
+    <form method="dialog">
+      <button class="btn btn-sm btn-circle btn-ghost absolute right-3 top-3">✕</button>
+    </form>
+    <h3 class="font-bold text-lg mb-5 t-header" id="modal-title"></h3>
+    <p class="text-xs font-bold uppercase tracking-widest opacity-40 mb-2">¿Qué detecta?</p>
+    <p class="text-sm leading-relaxed mb-5" id="modal-desc"></p>
+    <p class="text-xs font-bold uppercase tracking-widest opacity-40 mb-2">Cómo remediarlo</p>
+    <pre class="rounded-xl p-4 text-xs leading-relaxed whitespace-pre-wrap break-words font-mono t-info"
+         style="background:#020d1a;border:1px solid #0f2d4a" id="modal-fix"></pre>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
+<!-- Layout -->
+<div class="max-w-4xl mx-auto px-4 py-8 flex flex-col gap-5">
+
+  <!-- Header -->
+  <div class="text-center">
+    <div class="flex items-center justify-center gap-3 mb-2">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+              d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+      </svg>
+      <h1 class="text-3xl font-bold tracking-tight">Security Scanner</h1>
+    </div>
+    <p class="text-sm opacity-40">Dashboard de pruebas de vulnerabilidades web</p>
+    <div class="badge badge-warning badge-outline text-xs mt-3">
+      Solo para uso en sitios propios o con autorización explícita
+    </div>
+  </div>
+
+  <!-- URL Input -->
+  <div class="card bg-base-200 shadow-xl border border-base-300">
+    <div class="card-body p-5 gap-2">
+      <p class="text-xs font-bold uppercase tracking-widest opacity-40">URL Objetivo</p>
+      <div class="join w-full">
+        <input type="text" id="url-input"
+               class="input input-bordered join-item flex-1 font-mono text-sm bg-base-100"
+               placeholder="https://ejemplo.com/pagina?param=value"
+               autocomplete="off" spellcheck="false">
+        <button id="scan-btn" class="btn btn-success join-item min-w-28 gap-2 font-semibold">
+          <svg id="scan-icon" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+          </svg>
+          <span id="scan-label">Escanear</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tests -->
+  <div class="card bg-base-200 shadow-xl border border-base-300">
+    <div class="card-body p-5 gap-3">
+      <div class="flex justify-between items-start">
+        <div>
+          <p class="text-xs font-bold uppercase tracking-widest opacity-40">Tests a ejecutar</p>
+          <p class="text-xs opacity-25 mt-0.5">
+            <span class="t-info">ⓘ</span> descripción &nbsp;·&nbsp;
+            <span class="t-warn">⚙</span> configurar parámetros
+          </p>
+        </div>
+        <div class="flex gap-1 shrink-0">
+          <button class="btn btn-xs btn-ghost opacity-60" onclick="toggleAll(true)">Todo</button>
+          <button class="btn btn-xs btn-ghost opacity-60" onclick="toggleAll(false)">Ninguno</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" id="tests-grid"></div>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div class="card bg-base-200 shadow-xl border border-base-300">
+    <div class="card-body p-5 gap-3">
+      <div class="flex justify-between items-center">
+        <div class="flex gap-2 flex-wrap">
+          <div class="badge badge-outline gap-1.5 font-mono" style="border-color:#4ade80;color:#4ade80">
+            <span class="sdot sdot-pass"></span><span id="count-pass">0</span> ok
+          </div>
+          <div class="badge badge-outline gap-1.5 font-mono" style="border-color:#f87171;color:#f87171">
+            <span class="sdot sdot-fail"></span><span id="count-fail">0</span> fallas
+          </div>
+          <div class="badge badge-outline gap-1.5 font-mono" style="border-color:#fb923c;color:#fb923c">
+            <span class="sdot sdot-warn"></span><span id="count-warn">0</span> avisos
+          </div>
+        </div>
+        <div class="flex gap-1">
+          <button id="export-btn" class="btn btn-xs btn-ghost opacity-50 hover:opacity-100 hidden" onclick="exportReport()">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+            </svg>
+            Exportar
+          </button>
+          <button class="btn btn-xs btn-ghost opacity-50 hover:opacity-100" onclick="clearOutput()">Limpiar</button>
+        </div>
+      </div>
+
+      <progress id="progress-bar" class="progress progress-info w-full hidden" value="0" max="100"></progress>
+
+      <!-- Severity score card (shown after scan) -->
+      <div id="severity-card" class="hidden rounded-xl p-4 border" style="background:#010d1a;border-color:#0f2d4a">
+        <div class="flex items-center gap-4">
+          <div id="score-badge" class="text-4xl font-black w-14 h-14 rounded-xl flex items-center justify-center shrink-0"
+               style="background:#0f2d4a"></div>
+          <div class="flex-1">
+            <p class="text-xs font-bold uppercase tracking-widest opacity-40 mb-1">Puntuación de seguridad</p>
+            <p id="score-label" class="text-sm font-semibold"></p>
+            <div class="flex gap-3 mt-2 text-xs">
+              <span class="t-fail" id="sc-fail"></span>
+              <span class="t-warn" id="sc-warn"></span>
+              <span class="t-pass" id="sc-pass"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="output" class="rounded-xl p-4 overflow-y-auto font-mono text-xs leading-7 min-h-24 max-h-[540px]">
+        <div id="empty-state" class="text-center opacity-25 py-10 text-sm">
+          Ingresa una URL y selecciona los tests para comenzar.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- History -->
+  <div id="history-card" class="card bg-base-200 shadow-xl border border-base-300 hidden">
+    <div class="card-body p-5 gap-3">
+      <div class="flex justify-between items-center">
+        <div>
+          <p class="text-xs font-bold uppercase tracking-widest opacity-40">Historial de escaneos</p>
+          <p class="text-xs opacity-25 mt-0.5">Últimos 5 escaneos guardados localmente</p>
+        </div>
+        <button class="btn btn-xs btn-ghost opacity-40 hover:opacity-100 hover:text-error" onclick="clearHistory()">Borrar todo</button>
+      </div>
+      <div id="history-list" class="flex flex-col gap-2"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const ICONS = { pass:"✓", fail:"✗", warn:"▲", info:"›", error:"✕" };
+let ws = null;
+let counts = { pass:0, fail:0, warn:0 };
+let testList = [];
+let selectedCount = 0;
+let completedCount = 0;
+let scanResults = {};   // { testId: [{ type, msg, ts }] }
+let lastScanUrl = "";
+
+// ── Modal ───────────────────────────────────────
+function openModal(t) {
+  document.getElementById("modal-title").textContent = t.name;
+  document.getElementById("modal-desc").textContent = t.description;
+  document.getElementById("modal-fix").textContent = t.remediation;
+  document.getElementById("info-modal").showModal();
+}
+
+// ── Params panel ────────────────────────────────
+function toggleParams(id) {
+  document.getElementById("params-" + id)?.classList.toggle("open");
+}
+
+function toggleAll(val) {
+  document.querySelectorAll("#tests-grid input[type=checkbox]").forEach(cb => cb.checked = val);
+}
+
+function getTestParams(id) {
+  const panel = document.getElementById("params-" + id);
+  if (!panel) return {};
+  const out = {};
+  panel.querySelectorAll("[data-param]").forEach(el => {
+    out[el.dataset.param] = (el.type === "range" || el.type === "number")
+      ? Number(el.value) : el.value;
+  });
+  return out;
+}
+
+// ── Build test card ─────────────────────────────
+function buildCard(t) {
+  const hasParams = Array.isArray(t.params) && t.params.length > 0;
+
+  const wrap = document.createElement("div");
+  wrap.id = "ti-" + t.id;
+  wrap.className = "rounded-xl p-3 bg-base-300 border border-base-100/5";
+
+  const row = document.createElement("div");
+  row.className = "flex items-center gap-2";
+
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.className = "checkbox checkbox-sm checkbox-info shrink-0";
+  cb.checked = true;
+  cb.dataset.testId = t.id;
+
+  const lbl = document.createElement("span");
+  lbl.className = "flex-1 text-sm font-medium cursor-pointer select-none leading-tight";
+  lbl.textContent = t.name;
+  lbl.onclick = () => { cb.checked = !cb.checked; };
+
+  const infoBtn = document.createElement("button");
+  infoBtn.className = "btn btn-ghost btn-xs btn-circle t-info opacity-40 hover:opacity-100";
+  infoBtn.title = "Ver descripción y remediación";
+  infoBtn.textContent = "ⓘ";
+  infoBtn.onclick = e => { e.stopPropagation(); openModal(t); };
+
+  const dot = document.createElement("span");
+  dot.className = "sdot sdot-idle";
+
+  row.append(cb, lbl, infoBtn);
+
+  if (hasParams) {
+    const gearBtn = document.createElement("button");
+    gearBtn.className = "btn btn-ghost btn-xs btn-circle t-warn opacity-40 hover:opacity-100";
+    gearBtn.title = "Configurar parámetros";
+    gearBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>`;
+    gearBtn.onclick = e => { e.stopPropagation(); toggleParams(t.id); };
+    row.append(gearBtn);
+  }
+
+  row.append(dot);
+  wrap.append(row);
+
+  if (hasParams) {
+    const sep = document.createElement("div");
+    sep.className = "border-t border-base-100/10 mt-3";
+
+    const panel = document.createElement("div");
+    panel.className = "params-panel";
+    panel.id = "params-" + t.id;
+
+    t.params.forEach(p => {
+      const field = document.createElement("div");
+      field.className = "mt-3";
+      const uid = `rv-${t.id}-${p.id}`;
+
+      if (p.type === "range") {
+        field.innerHTML = `
+          <div class="flex justify-between items-center mb-1.5">
+            <span class="text-xs opacity-50">${esc(p.label)}</span>
+            <span class="text-xs font-mono font-bold t-info" id="${uid}">${p.default}</span>
+          </div>
+          <input type="range" min="${p.min}" max="${p.max}" value="${p.default}" step="${p.step || 1}"
+                 class="range range-xs range-info w-full" data-param="${p.id}"
+                 oninput="document.getElementById('${uid}').textContent=this.value">
+          <div class="flex justify-between text-xs opacity-20 mt-0.5 select-none">
+            <span>${p.min}</span><span>${p.max}</span>
+          </div>
+          ${p.help ? `<p class="text-xs opacity-30 mt-1">${esc(p.help)}</p>` : ""}
+        `;
+      } else {
+        field.innerHTML = `
+          <label class="text-xs opacity-50 block mb-1">${esc(p.label)}</label>
+          <input type="text" value="${esc(p.default)}" placeholder="${esc(p.placeholder || "")}"
+                 class="input input-bordered input-xs w-full font-mono bg-base-100"
+                 data-param="${p.id}">
+          ${p.help ? `<p class="text-xs opacity-30 mt-1">${esc(p.help)}</p>` : ""}
+        `;
+      }
+      panel.append(field);
+    });
+
+    wrap.append(sep, panel);
+  }
+
+  return wrap;
+}
+
+// ── Load tests ──────────────────────────────────
+async function loadTests() {
+  try {
+    testList = await (await fetch("/tests")).json();
+    const grid = document.getElementById("tests-grid");
+    grid.innerHTML = "";
+    testList.forEach(t => grid.appendChild(buildCard(t)));
+  } catch (e) {
+    document.getElementById("tests-grid").innerHTML =
+      `<p class="t-error text-sm col-span-3">Error cargando tests: ${esc(String(e))}</p>`;
+  }
+}
+
+// ── Output ──────────────────────────────────────
+function clearOutput() {
+  document.getElementById("output").innerHTML =
+    `<div id="empty-state" class="text-center opacity-25 py-10 text-sm">Ingresa una URL y selecciona los tests para comenzar.</div>`;
+  counts = { pass:0, fail:0, warn:0 };
+  scanResults = {};
+  updateStats();
+  const pb = document.getElementById("progress-bar");
+  pb.classList.add("hidden");
+  pb.value = 0;
+  document.getElementById("severity-card").classList.add("hidden");
+  document.getElementById("export-btn").classList.add("hidden");
+  testList.forEach(t => setDot(t.id, "idle"));
+}
+
+function updateStats() {
+  document.getElementById("count-pass").textContent = counts.pass;
+  document.getElementById("count-fail").textContent = counts.fail;
+  document.getElementById("count-warn").textContent = counts.warn;
+}
+
+function esc(s) {
+  return String(s)
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;")
+    .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+function setDot(id, state) {
+  const dot = document.getElementById("ti-" + id)?.querySelector(".sdot");
+  if (dot) dot.className = "sdot sdot-" + state;
+}
+
+function getDotState(id) {
+  const cls = document.getElementById("ti-" + id)?.querySelector(".sdot")?.className ?? "";
+  return cls.replace("sdot sdot-", "");
+}
+
+let _currentTestId = null;   // track active test for scanResults grouping
+
+function appendLine(type, msg, testId) {
+  const out = document.getElementById("output");
+  document.getElementById("empty-state")?.remove();
+  const ts = new Date().toTimeString().slice(0, 8);
+  const div = document.createElement("div");
+
+  if (type === "header") {
+    div.className = "flex gap-2 items-center mt-3 mb-0.5";
+    div.innerHTML = `
+      <span class="t-ts shrink-0 text-xs">${ts}</span>
+      <span class="t-header text-xs flex-1 border-b border-violet-900/40 pb-0.5">${esc(msg)}</span>
+    `;
+  } else {
+    const cls = {pass:"t-pass",fail:"t-fail",warn:"t-warn",info:"t-info",error:"t-error"}[type]||"t-info";
+    div.className = "flex gap-2 items-start";
+    div.innerHTML = `
+      <span class="t-ts shrink-0 text-xs">${ts}</span>
+      <span class="${cls} shrink-0 text-xs w-3 text-center select-none">${ICONS[type]||"·"}</span>
+      <span class="${cls} text-xs break-all">${esc(msg)}</span>
+    `;
+  }
+
+  out.appendChild(div);
+  out.scrollTop = out.scrollHeight;
+  if (type === "pass") counts.pass++;
+  if (type === "fail") counts.fail++;
+  if (type === "warn") counts.warn++;
+  updateStats();
+
+  // Store for export
+  const tid = testId || _currentTestId;
+  if (tid) {
+    if (!scanResults[tid]) scanResults[tid] = [];
+    scanResults[tid].push({ type, msg, ts });
+  }
+}
+
+// ── Severity Score ──────────────────────────────
+function showSeverity() {
+  const f = counts.fail, w = counts.warn, p = counts.pass;
+  const hasCritical = Object.values(scanResults).flat()
+    .some(l => l.type === "fail" && /cr[ií]tico/i.test(l.msg));
+
+  let grade, color, label;
+  if (f === 0 && w <= 2)       { grade = "A"; color = "#4ade80"; label = "Excelente — sin vulnerabilidades críticas detectadas."; }
+  else if (f === 0)            { grade = "B"; color = "#86efac"; label = "Bueno — sin fallas, algunos avisos a revisar."; }
+  else if (f <= 2 && !hasCritical) { grade = "C"; color = "#fb923c"; label = "Regular — vulnerabilidades menores detectadas."; }
+  else if (f <= 5 && !hasCritical) { grade = "D"; color = "#f87171"; label = "Malo — múltiples vulnerabilidades que requieren atención."; }
+  else                         { grade = "F"; color = "#ef4444"; label = "Crítico — vulnerabilidades graves detectadas."; }
+
+  const card = document.getElementById("severity-card");
+  const badge = document.getElementById("score-badge");
+  card.style.borderColor = color + "33";
+  badge.textContent = grade;
+  badge.style.color = color;
+  badge.style.background = color + "15";
+  document.getElementById("score-label").textContent = label;
+  document.getElementById("score-label").style.color = color;
+  document.getElementById("sc-fail").textContent = `✗ ${f} fallas`;
+  document.getElementById("sc-warn").textContent = `▲ ${w} avisos`;
+  document.getElementById("sc-pass").textContent = `✓ ${p} ok`;
+  card.classList.remove("hidden");
+}
+
+// ── Export HTML Report ──────────────────────────
+function exportReport() {
+  const date = new Date().toLocaleString("es");
+  const testMap = Object.fromEntries(testList.map(t => [t.id, t]));
+
+  const COLORS = { pass:"#4ade80", fail:"#f87171", warn:"#fb923c", info:"#38bdf8", error:"#fca5a5", header:"#a78bfa" };
+
+  let sections = "";
+  for (const [tid, lines] of Object.entries(scanResults)) {
+    const t = testMap[tid];
+    if (!t) continue;
+    const hasFail = lines.some(l => l.type === "fail");
+    const hasWarn = lines.some(l => l.type === "warn");
+    const badge = hasFail ? `<span style="background:#f871711a;color:#f87171;border:1px solid #f8717144;padding:2px 8px;border-radius:4px;font-size:11px">FALLA</span>`
+                 : hasWarn ? `<span style="background:#fb923c1a;color:#fb923c;border:1px solid #fb923c44;padding:2px 8px;border-radius:4px;font-size:11px">AVISO</span>`
+                 : `<span style="background:#4ade801a;color:#4ade80;border:1px solid #4ade8044;padding:2px 8px;border-radius:4px;font-size:11px">OK</span>`;
+
+    const lineHtml = lines.map(l => {
+      const c = COLORS[l.type] || "#e6edf3";
+      const icon = ICONS[l.type] || "·";
+      if (l.type === "header") return `<div style="color:#a78bfa;font-weight:700;margin-top:8px;padding-bottom:4px;border-bottom:1px solid #30363d">${esc(l.msg)}</div>`;
+      return `<div style="display:flex;gap:8px"><span style="color:#2d3f55;white-space:nowrap">${l.ts}</span><span style="color:${c};width:12px;text-align:center">${icon}</span><span style="color:${c}">${esc(l.msg)}</span></div>`;
+    }).join("");
+
+    const remHtml = (hasFail || hasWarn) ? `
+      <details style="margin-top:16px">
+        <summary style="cursor:pointer;color:#38bdf8;font-size:12px;font-weight:600">▶ Cómo remediarlo</summary>
+        <pre style="margin-top:8px;background:#010d1a;border:1px solid #0f2d4a;border-radius:6px;padding:12px;font-size:11px;color:#38bdf8;white-space:pre-wrap">${esc(t.remediation)}</pre>
+      </details>` : "";
+
+    sections += `
+      <div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
+          <strong style="color:#e6edf3">${esc(t.name)}</strong>${badge}
+        </div>
+        <div style="background:#010d1a;border-radius:6px;padding:12px;font-family:monospace;font-size:11px;line-height:1.8">${lineHtml}</div>
+        ${remHtml}
+      </div>`;
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8">
+<title>Security Report — ${esc(lastScanUrl)}</title>
+<style>body{background:#0d1117;color:#e6edf3;font-family:system-ui,sans-serif;max-width:900px;margin:40px auto;padding:0 20px}details>summary{list-style:none}details>summary::-webkit-details-marker{display:none}</style>
+</head><body>
+<h1 style="font-size:22px;font-weight:700;margin-bottom:4px">Security Report</h1>
+<p style="color:#7d8590;margin-bottom:4px;font-size:13px">URL: <code style="color:#58a6ff">${esc(lastScanUrl)}</code></p>
+<p style="color:#7d8590;margin-bottom:24px;font-size:13px">Generado: ${date}</p>
+<div style="display:flex;gap:12px;margin-bottom:24px">
+  <span style="background:#f871711a;color:#f87171;border:1px solid #f8717144;padding:4px 12px;border-radius:6px;font-size:13px">✗ ${counts.fail} fallas</span>
+  <span style="background:#fb923c1a;color:#fb923c;border:1px solid #fb923c44;padding:4px 12px;border-radius:6px;font-size:13px">▲ ${counts.warn} avisos</span>
+  <span style="background:#4ade801a;color:#4ade80;border:1px solid #4ade8044;padding:4px 12px;border-radius:6px;font-size:13px">✓ ${counts.pass} ok</span>
+</div>
+${sections}
+</body></html>`;
+
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  const host = (() => { try { return new URL(lastScanUrl).hostname.replace(/\./g,"-"); } catch { return "scan"; } })();
+  const d = new Date().toISOString().slice(0,10);
+  a.download = `security-report-${host}-${d}.html`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ── History ──────────────────────────────────────
+const HISTORY_MAX = 5;
+const HISTORY_KEY = "scanner-history";
+
+function _gradeFrom(f, w, results) {
+  const hasCritical = Object.values(results).flat()
+    .some(l => l.type === "fail" && /cr[ií]tico/i.test(l.msg));
+  if (f === 0 && w <= 2)           return { grade:"A", color:"#4ade80" };
+  if (f === 0)                     return { grade:"B", color:"#86efac" };
+  if (f <= 2 && !hasCritical)      return { grade:"C", color:"#fb923c" };
+  if (f <= 5 && !hasCritical)      return { grade:"D", color:"#f87171" };
+  return                                  { grade:"F", color:"#ef4444" };
+}
+
+function saveToHistory() {
+  if (!lastScanUrl || !Object.keys(scanResults).length) return;
+  const { grade, color } = _gradeFrom(counts.fail, counts.warn, scanResults);
+  const entry = {
+    id: Date.now().toString(),
+    url: lastScanUrl,
+    date: new Date().toLocaleString("es"),
+    counts: { ...counts },
+    grade,
+    color,
+    scanResults: JSON.parse(JSON.stringify(scanResults)),
+  };
+  let hist = _readHistory();
+  hist.unshift(entry);
+  if (hist.length > HISTORY_MAX) hist = hist.slice(0, HISTORY_MAX);
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)); } catch {}
+  renderHistoryPanel();
+}
+
+function _readHistory() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); } catch { return []; }
+}
+
+function clearHistory() {
+  localStorage.removeItem(HISTORY_KEY);
+  renderHistoryPanel();
+}
+
+function deleteHistoryEntry(id) {
+  const hist = _readHistory().filter(e => e.id !== id);
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)); } catch {}
+  renderHistoryPanel();
+}
+
+function renderHistoryPanel() {
+  const hist = _readHistory();
+  const card = document.getElementById("history-card");
+  if (!hist.length) { card.classList.add("hidden"); return; }
+  card.classList.remove("hidden");
+
+  const list = document.getElementById("history-list");
+  list.innerHTML = "";
+  hist.forEach(entry => {
+    const host = (() => { try { return new URL(entry.url).hostname; } catch { return entry.url; } })();
+    const el = document.createElement("div");
+    el.className = "flex items-center gap-3 rounded-xl p-3 bg-base-300 border border-base-100/5";
+    el.innerHTML = `
+      <div class="text-xl font-black w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+           style="color:${entry.color};background:${entry.color}18">${entry.grade}</div>
+      <div class="flex-1 min-w-0">
+        <p class="text-sm font-mono truncate" style="opacity:.75" title="${esc(entry.url)}">${esc(host)}</p>
+        <p class="text-xs mt-0.5" style="opacity:.3">${esc(entry.date)} &nbsp;·&nbsp; ✗ ${entry.counts.fail} &nbsp;▲ ${entry.counts.warn} &nbsp;✓ ${entry.counts.pass}</p>
+      </div>
+      <button class="btn btn-xs btn-ghost opacity-60 hover:opacity-100"
+              onclick="loadHistoryEntry('${entry.id}')">Ver</button>
+      <button class="btn btn-xs btn-ghost btn-circle opacity-30 hover:opacity-100 hover:text-error"
+              onclick="deleteHistoryEntry('${entry.id}')">✕</button>
+    `;
+    list.appendChild(el);
+  });
+}
+
+function loadHistoryEntry(id) {
+  const entry = _readHistory().find(e => e.id === id);
+  if (!entry) return;
+
+  // Restore state
+  lastScanUrl = entry.url;
+  counts = { ...entry.counts };
+  scanResults = JSON.parse(JSON.stringify(entry.scanResults));
+  updateStats();
+
+  // Rebuild terminal output from stored results
+  const out = document.getElementById("output");
+  document.getElementById("empty-state")?.remove();
+  out.innerHTML = "";
+  const testMap = Object.fromEntries(testList.map(t => [t.id, t]));
+
+  for (const [tid, lines] of Object.entries(entry.scanResults)) {
+    const tname = testMap[tid]?.name || tid;
+    // Section header
+    const hd = document.createElement("div");
+    hd.className = "flex gap-2 items-center mt-3 mb-0.5";
+    hd.innerHTML = `
+      <span class="t-ts shrink-0 text-xs">${lines[0]?.ts || ""}</span>
+      <span class="t-header text-xs flex-1 border-b border-violet-900/40 pb-0.5">${esc(tname)}</span>
+    `;
+    out.appendChild(hd);
+    // Lines (skip any stored header-type lines to avoid duplicates)
+    lines.filter(l => l.type !== "header").forEach(l => {
+      const cls = {pass:"t-pass",fail:"t-fail",warn:"t-warn",info:"t-info",error:"t-error"}[l.type]||"t-info";
+      const d = document.createElement("div");
+      d.className = "flex gap-2 items-start";
+      d.innerHTML = `
+        <span class="t-ts shrink-0 text-xs">${l.ts}</span>
+        <span class="${cls} shrink-0 text-xs w-3 text-center select-none">${ICONS[l.type]||"·"}</span>
+        <span class="${cls} text-xs break-all">${esc(l.msg)}</span>
+      `;
+      out.appendChild(d);
+    });
+  }
+  out.scrollTop = 0;
+
+  // Show severity + export + progress full
+  showSeverity();
+  document.getElementById("export-btn").classList.remove("hidden");
+  const pb = document.getElementById("progress-bar");
+  pb.classList.remove("hidden");
+  pb.value = 100;
+  testList.forEach(t => setDot(t.id, "idle"));
+
+  // Scroll to results
+  document.getElementById("output").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ── Scan button state ───────────────────────────
+function setScanState(scanning) {
+  const btn = document.getElementById("scan-btn");
+  const lbl = document.getElementById("scan-label");
+  btn.disabled = scanning;
+  lbl.textContent = scanning ? "Escaneando..." : "Escanear";
+  let icon = document.getElementById("scan-icon");
+  if (scanning) {
+    const sp = document.createElement("span");
+    sp.id = "scan-icon";
+    sp.className = "loading loading-spinner loading-sm";
+    icon.replaceWith(sp);
+  } else if (icon && icon.tagName === "SPAN") {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.id = "scan-icon";
+    svg.setAttribute("class","h-4 w-4");
+    svg.setAttribute("fill","none");
+    svg.setAttribute("viewBox","0 0 24 24");
+    svg.setAttribute("stroke","currentColor");
+    const path = document.createElementNS("http://www.w3.org/2000/svg","path");
+    path.setAttribute("stroke-linecap","round");
+    path.setAttribute("stroke-linejoin","round");
+    path.setAttribute("stroke-width","2");
+    path.setAttribute("d","M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z");
+    svg.appendChild(path);
+    icon.replaceWith(svg);
+  }
+}
+
+// ── Scan ────────────────────────────────────────
+document.getElementById("scan-btn").addEventListener("click", startScan);
+document.getElementById("url-input").addEventListener("keydown", e => {
+  if (e.key === "Enter") startScan();
+});
+
+function startScan() {
+  const url = document.getElementById("url-input").value.trim();
+  if (!url) { alert("Ingresa una URL primero."); return; }
+
+  const selected = [...document.querySelectorAll("#tests-grid input[type=checkbox]:checked")]
+    .map(cb => cb.dataset.testId);
+  if (!selected.length) { alert("Selecciona al menos un test."); return; }
+
+  if (ws) ws.close();
+  clearOutput();
+  completedCount = 0;
+  selectedCount = selected.length;
+  lastScanUrl = url;
+
+  const params = {};
+  selected.forEach(id => {
+    const p = getTestParams(id);
+    if (Object.keys(p).length) params[id] = p;
+  });
+
+  setScanState(true);
+  const pb = document.getElementById("progress-bar");
+  pb.classList.remove("hidden");
+  pb.value = 0;
+  selected.forEach(id => setDot(id, "running"));
+
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws/scan`);
+  ws.onopen = () => ws.send(JSON.stringify({ url, tests: selected, params }));
+
+  ws.onmessage = ev => {
+    const d = JSON.parse(ev.data);
+    if (d.type === "header") {
+      _currentTestId = d.id || null;
+      appendLine("header", d.msg);
+    } else if (d.type === "done") {
+      completedCount++;
+      pb.value = Math.round((completedCount / selectedCount) * 100);
+      if (getDotState(d.test) === "running") setDot(d.test, "pass");
+    } else if (d.type === "finished") {
+      setScanState(false);
+      appendLine("info",
+        `Escaneo completado — ${counts.fail} fallas · ${counts.warn} avisos · ${counts.pass} ok`);
+      showSeverity();
+      saveToHistory();
+      document.getElementById("export-btn").classList.remove("hidden");
+    } else if (["pass","fail","warn","info","error"].includes(d.type)) {
+      appendLine(d.type, d.msg, d.test);
+      if (d.test) {
+        if (d.type === "fail") setDot(d.test, "fail");
+        else if (d.type === "warn" && getDotState(d.test) !== "fail") setDot(d.test, "warn");
+        else if (d.type === "pass" && getDotState(d.test) === "running") setDot(d.test, "pass");
+      }
+    }
+  };
+
+  ws.onclose = () => setScanState(false);
+  ws.onerror = () => {
+    appendLine("error", "Error de conexión con el servidor.");
+    setScanState(false);
+  };
+}
+
+loadTests();
+renderHistoryPanel();
+</script>
+</body>
+</html>
